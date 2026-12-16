@@ -273,63 +273,62 @@ pnpm run build:app
 
 ### Docker 构建
 
-项目使用多阶段构建的 Dockerfile，支持构建三种不同的镜像：
+项目使用多阶段构建的 Dockerfile，本 fork 发布前后端分离镜像：
 
 #### 镜像类型
 
+本 fork 发布两个分离部署镜像：
+
 1. **frontend** - 纯前端镜像
 2. **backend** - 纯后端 API 镜像
-3. **fullstack** - 全栈镜像（包含前端和后端）
 
 #### 本地构建
 
 ```bash
-# 构建全栈镜像（推荐）
-docker build -f docker/Dockerfile --target fullstack --build-arg VITE_FULLSTACK=true --build-arg VITE_DEFAULT_SERVER=/api -t bililive-tools:local .
-
 # 构建前端镜像
-docker build -f docker/Dockerfile --target frontend -t bililive-tools-frontend:local .
+DOCKER_DEFAULT_PLATFORM=linux/amd64 docker build -f docker/Dockerfile --target frontend -t bililive-tools-frontend:local .
 
 # 构建后端镜像
-docker build -f docker/Dockerfile --target backend -t bililive-tools-backend:local .
-
+DOCKER_DEFAULT_PLATFORM=linux/amd64 docker build -f docker/Dockerfile --target backend -t bililive-tools-backend:local .
 ```
 
 #### 镜像架构
 
-项目构建的镜像支持以下平台：
-
-- `linux/amd64` (x86_64)
-- `linux/arm64` (aarch64)
+本 fork 仅构建 `linux/amd64` (x86_64)。
 
 #### CI/CD 自动构建
 
-项目使用 GitHub Actions 自动构建和推送镜像：
+项目使用 GitHub Actions 构建和推送镜像：
 
-- **自动触发**: 推送 tag 时自动构建所有镜像
-- **手动触发**: 在 Actions 页面手动触发，构建带 `test` 标签的镜像
-- **镜像仓库**: Docker Hub (`renmu1234/bililive-tools*`)
+- **自动触发**：推送 tag 时构建前后端镜像，生成对应 tag 和 `latest` 标签。
+- **手动触发**：选择 `custom` 分支并填写 `version`（例如 `1.0.0`），构建对应版本标签的前后端镜像。已发布版本请勿覆盖。
+- **镜像仓库**：当前 fork 所属用户的 GHCR，例如 `ghcr.io/softmoonlit/bililive-tools-frontend:1.0.0` 和 `ghcr.io/softmoonlit/bililive-tools-backend:1.0.0`。
 
-查看构建配置: `.github/workflows/docker.yml`
+只发布容器镜像时，使用手动触发，避免推送 Git tag 同时触发桌面端和 npm 发布：
+
+```bash
+gh workflow run docker.yml --repo Softmoonlit/biliLive-tools --ref custom -f version=1.0.0
+```
+
+部署时在 Compose 中使用前后端一致的明确版本号，再拉取镜像并更新容器。更新后端前应确认录制和后处理任务已结束，并备份持久化配置与数据库。
+
+查看构建配置：`.github/workflows/docker.yml`
 
 ## 发布
 
+本 fork 的容器镜像从 `1.0.0` 开始独立编号，采用语义化版本：不兼容变更提升主版本，兼容的新功能提升次版本，兼容的修复提升修订版本。前后端使用同一发布版本。
+
+镜像发布版本与上游应用版本分别记录。例如镜像 `1.0.0` 基于上游应用 `4.3.0`；应用内部版本继续跟随上游，不为镜像发布修改各个包的版本号。
+
 发布流程：
 
-1. 更新版本号（`package.json`）
-2. 更新 CHANGELOG.md
-3. 提交更改
-4. 创建 Tag
-5. 推送到 GitHub
-6. GitHub Actions 自动构建和发布
+1. 在 `custom` 分支完成修改，运行相关测试和构建。
+2. 在 `docs/releases/` 中记录镜像版本、上游版本、提交基线与个性化改动；首个版本见 [1.0.0 发布说明](../releases/1.0.0.md)。
+3. 提交修改并推送 `custom`。
+4. 手动触发 Docker 工作流，填写新的镜像版本号。
+5. 确认前后端 AMD64 镜像均发布成功，再更新 Compose 并验证部署。
 
-```bash
-# 更新版本
-npm version patch # 或 minor, major
-
-# 推送
-git push origin master --tags
-```
+`master` 用于同步上游；本 fork 的容器发布使用 `custom`。推送 Git tag 还会触发继承自上游的桌面端、npm 等发布工作流，发布容器时使用上述手动触发方式。
 
 ## 常见问题
 

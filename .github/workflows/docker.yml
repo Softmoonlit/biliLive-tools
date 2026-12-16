@@ -5,6 +5,11 @@ on:
     tags:
       - "*"
   workflow_dispatch:
+    inputs:
+      version:
+        description: "fork 镜像版本号，例如 1.0.0（发布后请勿覆盖）"
+        required: true
+        type: string
 
 jobs:
   build:
@@ -42,7 +47,7 @@ jobs:
       meta-tags: |
         type=raw,value=latest,enable=${{ github.event_name == 'push' }}
         type=ref,event=tag,enable=${{ github.event_name == 'push' }}
-        type=raw,value=test,enable=${{ github.event_name == 'workflow_dispatch' }}
+        type=raw,value=${{ inputs.version }},enable=${{ github.event_name == 'workflow_dispatch' }}
     secrets:
       registry-auths: |
         - registry: ghcr.io
