@@ -1,12 +1,26 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import EventEmitter from "node:events";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Reply } from "@renmu/bili-api";
+
+vi.mock("@renmu/bili-api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@renmu/bili-api")>()),
+  WebVideoUploader: class {
+    emitter = new EventEmitter();
+  },
+}));
 
 vi.mock("../../src/task/video.js", () => ({
   getBinPath: vi.fn(),
   pasrseMetadata: vi.fn(),
 }));
 
-import { preFormatOptions } from "../../src/task/bili.js";
+import { appConfig, container } from "../../src/index.js";
+import { APP_DEFAULT_CONFIG } from "../../src/enum.js";
+import { biliApi, preFormatOptions } from "../../src/task/bili.js";
+import BiliCheckQueue from "../../src/task/BiliCheckQueue.js";
+import { taskQueue } from "../../src/task/task.js";
 import { pasrseMetadata } from "../../src/task/video.js";
+import * as utils from "../../src/utils/index.js";
 
 import type { BiliupConfig } from "@biliLive-tools/types";
 
@@ -20,6 +34,85 @@ const createConfig = (overrides: Partial<BiliupConfig> = {}): BiliupConfig => ({
   tag: ["test"],
   tid: 171,
   ...overrides,
+});
+
+describe("稿件审核回调", () => {
+  let queue: BiliCheckQueue;
+
+  beforeEach(() => {
+    queue = new BiliCheckQueue({ appConfig });
+    vi.spyOn(container, "resolve").mockReturnValue(queue);
+    vi.spyOn(appConfig, "getAll").mockReturnValue(APP_DEFAULT_CONFIG);
+    vi.spyOn(appConfig, "get").mockReturnValue(undefined);
+    vi.spyOn(taskQueue, "addTask").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("新稿件通过时，不删除其他稿件的追加分 P 或提前触发其 Webhook 回调", async () => {
+    const trash = vi.spyOn(utils, "trashItem").mockResolvedValue(undefined);
+    const config = createConfig({ title: "测试", copyright: 1, desc: "", partTitleTemplate: "" });
+    const options = { afterUploadDeletAction: "deleteAfterCheck" } as const;
+    const first = await biliApi.addMedia(["a.mp4"], config, 0, options);
+    const second = await biliApi.editMedia(2, ["b.mp4"], config, 0, options);
+    const checkCallback = vi.fn();
+    const webhook = await biliApi.editMedia(2, ["c.mp4"], config, 0, {
+      forceCheck: true,
+      checkCallback,
+    });
+    await first.callback.onEnd?.({ aid: 1, bvid: "BV1" });
+    await second.callback.onEnd?.({ aid: 2, bvid: "BV2" });
+    await webhook.callback.onEnd?.({ aid: 2, bvid: "BV2" });
+
+    const archives = (state: number) =>
+      ({
+        arc_audits: [
+          { Archive: { aid: 1, state: 0, title: "A" } },
+          { Archive: { aid: 2, state, title: "B" } },
+        ],
+      }) as Awaited<ReturnType<typeof biliApi.getArchives>>;
+    vi.spyOn(biliApi, "getArchives")
+      .mockResolvedValueOnce(archives(-30))
+      .mockResolvedValue(archives(0));
+
+    await queue.check();
+    expect(trash).toHaveBeenCalledExactlyOnceWith("a.mp4");
+    expect(checkCallback).not.toHaveBeenCalled();
+    await queue.check();
+    expect(trash.mock.calls).toEqual([["a.mp4"], ["b.mp4"]]);
+    expect(checkCallback).toHaveBeenCalledExactlyOnceWith("completed");
+    expect(queue.eventNames()).toHaveLength(0);
+  });
+
+  it.each([false, undefined, true])("仅在开启置顶时置顶评论，commentTop=%s", async (commentTop) => {
+    vi.useFakeTimers();
+    const add = vi.spyOn(Reply.prototype, "add").mockResolvedValue({
+      rpid: 456,
+    } as Awaited<ReturnType<Reply["add"]>>);
+    const top = vi.spyOn(Reply.prototype, "top").mockResolvedValue({});
+
+    const config = createConfig({ autoComment: true, comment: "测试评论", commentTop });
+    const task = await biliApi.addMedia([], config, 0);
+    await task.callback.onEnd?.({ aid: 123, bvid: "BV123" });
+    queue.emit("update:123", "completed", {
+      aid: 123,
+      title: "测试",
+      state: 0,
+      state_desc: "通过",
+    });
+
+    await vi.advanceTimersByTimeAsync(4999);
+    expect(add).toHaveBeenCalledWith({ oid: 123, type: 1, message: "测试评论", plat: 1 });
+    expect(top).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(top).toHaveBeenCalledTimes(commentTop ? 1 : 0);
+    if (commentTop) {
+      expect(top).toHaveBeenCalledWith({ oid: 123, type: 1, action: 1, rpid: 456 });
+    }
+  });
 });
 
 describe("preFormatOptions", () => {

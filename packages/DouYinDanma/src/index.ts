@@ -61,6 +61,8 @@ class DouYinDanmaClient extends TypedEmitter<Events> {
   private timeoutTimer!: NodeJS.Timeout;
   private isTimeoutCheckRunning: boolean = false;
   private isReconnecting: boolean = false;
+  private closed: boolean = false;
+  private reconnectTimer?: NodeJS.Timeout;
   private host: string;
   private enableLinkmic: boolean;
 
@@ -96,43 +98,54 @@ class DouYinDanmaClient extends TypedEmitter<Events> {
   }
 
   async connect() {
-    const url = await this.getWsInfo(this.roomId);
-    if (!url) {
-      this.emit("error", new Error("获取抖音弹幕签名失败"));
-      return;
+    if (this.closed) return;
+    try {
+      const url = await this.getWsInfo(this.roomId);
+      if (this.closed) return;
+      if (!url) {
+        throw new Error("获取抖音弹幕签名失败");
+      }
+      this.emit("init", url);
+      const cookies = this.cookie || (await getCookie());
+      if (this.closed) return;
+      this.ws = new WebSocket(url, {
+        headers: {
+          Cookie: cookies,
+          "User-Agent":
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
+          Origin: "https://live.douyin.com",
+          Referer: "https://live.douyin.com/",
+        },
+      });
+
+      this.ws.on("open", () => {
+        this.emit("open");
+        this.startHeartbeat();
+        this.startTimeoutCheck();
+      });
+
+      this.ws.on("message", (data) => {
+        this.lastMessageTime = Date.now();
+        this.decode(data as Buffer);
+      });
+
+      this.ws.on("close", () => {
+        this.emit("close");
+        this.reconnect();
+      });
+
+      this.ws.on("error", (error) => {
+        this.emit("error", error);
+        this.reconnect();
+      });
+    } catch (err) {
+      if (this.closed) return;
+      // getWsInfo/getCookie 等前置步骤失败时，必须让错误可见并继续重试：
+      // 否则 WebSocket 不会创建，没有任何事件能触发下一次 reconnect，
+      // 弹幕客户端将静默死亡直到录制结束
+      this.emit("error", err as Error);
+      this.reconnect();
     }
-    this.emit("init", url);
-    const cookies = this.cookie || (await getCookie());
-    this.ws = new WebSocket(url, {
-      headers: {
-        Cookie: cookies,
-        "User-Agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36",
-        Origin: "https://live.douyin.com",
-        Referer: "https://live.douyin.com/",
-      },
-    });
-
-    this.ws.on("open", () => {
-      this.emit("open");
-      this.startHeartbeat();
-      this.startTimeoutCheck();
-    });
-
-    this.ws.on("message", (data) => {
-      this.lastMessageTime = Date.now();
-      this.decode(data as Buffer);
-    });
-
-    this.ws.on("close", () => {
-      this.emit("close");
-      this.reconnect();
-    });
-
-    this.ws.on("error", (error) => {
-      this.emit("error", error);
-      this.reconnect();
-    });
   }
 
   send(data: any) {
@@ -143,15 +156,18 @@ class DouYinDanmaClient extends TypedEmitter<Events> {
   }
 
   close() {
-    if (!this.ws) {
-      return;
-    }
+    this.closed = true;
     this.reconnectAttempts = this.autoReconnect;
+    if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = undefined;
+    this.isReconnecting = false;
     this.stopHeartbeat();
     this.stopTimeoutCheck();
 
-    if (this.ws.readyState === WebSocket.OPEN) {
+    if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.close();
+    } else if (this.ws?.readyState === WebSocket.CONNECTING) {
+      this.ws.terminate();
     }
   }
 
@@ -209,7 +225,7 @@ class DouYinDanmaClient extends TypedEmitter<Events> {
   }
 
   private reconnect() {
-    if (this.isReconnecting) {
+    if (this.closed || this.isReconnecting) {
       return;
     }
 
@@ -219,9 +235,11 @@ class DouYinDanmaClient extends TypedEmitter<Events> {
     if (this.reconnectAttempts < this.autoReconnect) {
       this.isReconnecting = true;
       this.reconnectAttempts++;
-      setTimeout(() => {
-        this.connect();
+      this.reconnectTimer = setTimeout(() => {
+        this.reconnectTimer = undefined;
         this.isReconnecting = false;
+        if (this.closed) return;
+        this.connect();
         this.emit("reconnect", this.reconnectAttempts);
       }, this.reconnectInterval);
     }

@@ -257,6 +257,17 @@ export const APP_DEFAULT_CONFIG: AppConfig = {
       clientSecret: "",
       limitRate: 0,
     },
+    quark: {
+      concurrency: 5,
+      limitRate: 0, // KB/s
+      auth: {
+        accessToken: "",
+        refreshToken: "",
+        deviceId: "",
+        userId: "",
+        clientDeviceId: "",
+      },
+    },
     syncConfigs: [],
   },
   llmPresets: [],
@@ -304,7 +315,6 @@ export const APP_DEFAULT_CONFIG: AppConfig = {
       enableSearch: true,
       maxInputLength: 300,
       enableStructuredOutput: true,
-      lyricOptimize: true,
     },
     songLyricOptimize: {
       modelId: "",
@@ -351,7 +361,6 @@ export const APP_DEFAULT_CONFIG: AppConfig = {
     checkInterval: 600,
     minUploadInterval: 0,
     accountAutoCheck: true,
-    useBCutAPI: false,
     useUploadPartPersistence: true,
   },
   recorder: {

@@ -241,6 +241,17 @@
       clientSecret: "", // 123 云盘 Client Secret
       limitRate: 0, // 上传限速 (KB/s)
     },
+    quark: {
+      concurrency: 5, // 同时上传的分片数，1–10
+      limitRate: 0, // 单个上传任务限速 (KB/s)，并发分片分摊额度，0 为不限速
+      auth: {
+        accessToken: "", // OAuth 访问令牌
+        refreshToken: "", // OAuth 刷新令牌
+        deviceId: "",
+        userId: "",
+        clientDeviceId: "",
+      },
+    },
     syncConfigs: [], // 同步任务配置列表
   },
 
@@ -273,10 +284,9 @@
     songRecognizeLlm: {
       modelId: "", // 歌曲识别 LLM 模型
       prompt: ``, // 提示词
-      enableSearch: true, // 是否启用网络搜索
+      enableSearch: true, // 是否启用网络搜索，支持阿里云 Qwen 和 DeepSeek deepseek-flash
       maxInputLength: 300, // 最大输入长度
       enableStructuredOutput: true, // 是否启用结构化输出
-      lyricOptimize: true, // 是否优化歌词
     },
     songLyricOptimize: {
       modelId: "", // 歌词优化模型
@@ -298,7 +308,6 @@
     checkInterval: 600, // 检查间隔 (秒)
     minUploadInterval: 0, // 最小上传间隔 (秒)
     accountAutoCheck: true, // 是否自动检查账号
-    useBCutAPI: false, // 是否使用 B 站 API
     useUploadPartPersistence: true, // 是否上传持久化
   },
 

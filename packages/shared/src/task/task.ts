@@ -1,8 +1,6 @@
 import path from "node:path";
 import { createRequire } from "node:module";
 import fs from "fs-extra";
-import EventEmitter from "node:events";
-import { TypedEmitter } from "tiny-typed-emitter";
 import kill from "tree-kill";
 import { DownloaderHelper as RangeDownloader } from "node-downloader-helper";
 import { isAxiosError } from "axios";
@@ -13,13 +11,12 @@ import { addMediaApi, editMediaApi } from "./bili.js";
 import { TaskType } from "../enum.js";
 import { SyncClient } from "../sync/index.js";
 import { uploadPartService } from "../db/index.js";
-import { Pan123 } from "../sync/index.js";
+import { Pan123, Quark } from "../sync/index.js";
 import { statisticsService } from "../db/index.js";
 import { SpeedCalculator } from "../utils/speedCalculator.js";
 import { appConfig } from "../config.js";
 import { AbstractTask } from "./core/index.js";
 
-import type { TaskEvents } from "./core/index.js";
 import type ffmpeg from "@renmu/fluent-ffmpeg";
 import type { Client, WebVideoUploader } from "@renmu/bili-api";
 import type { Progress, BiliupConfig } from "@biliLive-tools/types";
@@ -262,11 +259,15 @@ export class FFmpegTask extends AbstractTask {
     this.emitter.emit("task-resume", { taskId: this.taskId });
     return true;
   }
-  interrupt() {
-    if (this.status === "completed" || this.status === "error") return;
+  interrupt(): boolean | undefined {
+    if (this.status === "completed" || this.status === "error" || this.status === "canceled")
+      return;
+    if (this.status === "pending") return this.kill();
     if (!this.command) return;
-    if (isWin32) {
-      getNtSuspend().resume(this.command.ffmpegProc.pid);
+    if (this.status === "paused") {
+      if (isWin32) {
+        getNtSuspend().resume(this.command.ffmpegProc.pid);
+      }
     }
     // @ts-ignore
     this.command.ffmpegProc.stdin.write("q");
@@ -279,6 +280,12 @@ export class FFmpegTask extends AbstractTask {
     if (this.status === "completed" || this.status === "error" || this.status === "canceled")
       return;
     if (!this.command) return;
+    if (this.status === "pending") {
+      this.status = "canceled";
+      this.endTime = Date.now();
+      this.releaseCommand();
+      return true;
+    }
     if (isWin32) {
       getNtSuspend().resume(this.command.ffmpegProc.pid);
     }
@@ -460,9 +467,6 @@ export class BiliPartVideoTask extends AbstractTask {
       }
     }
 
-    this.status = "running";
-    this.startTime = Date.now();
-    this.emitter.emit("task-start", { taskId: this.taskId });
     this.scheduleStalledProgressTimer();
     command.upload();
 
@@ -935,7 +939,6 @@ export class BiliEditVideoTask extends BiliVideoTask {
 export class BiliDownloadVideoTask extends AbstractTask {
   command: WithoutPromise<ReturnType<Client["video"]["download"]>>;
   type = TaskType.biliDownload;
-  emitter = new EventEmitter() as TypedEmitter<TaskEvents>;
   constructor(
     command: WithoutPromise<ReturnType<Client["video"]["download"]>>,
     options: {
@@ -943,7 +946,7 @@ export class BiliDownloadVideoTask extends AbstractTask {
     },
     callback: {
       onStart?: () => void;
-      onEnd?: (output: string) => void;
+      onEnd?: (output: string) => void | Promise<void>;
       onError?: (err: string) => void;
       onProgress?: (progress: number) => any;
     },
@@ -967,22 +970,29 @@ export class BiliDownloadVideoTask extends AbstractTask {
     //   this.startTime = Date.now();
     // });
 
-    command.emitter.on("completed", async (data) => {
-      log.info(`task ${this.taskId} end`);
-      this.status = "completed";
-      this.progress = 100;
-      this.output = data;
-      callback.onEnd && callback.onEnd(data);
-      this.emitter.emit("task-end", { taskId: this.taskId });
-      this.endTime = Date.now();
-    });
-    command.emitter.on("error", (err) => {
+    const onError = (err: string) => {
       log.error(`task ${this.taskId} error: ${err}`);
       this.status = "error";
 
       callback.onError && callback.onError(err);
       this.error = err;
       this.emitter.emit("task-error", { taskId: this.taskId, error: err });
+      this.endTime = Date.now();
+    };
+    command.emitter.on("error", onError);
+    command.emitter.on("completed", async (data) => {
+      this.output = data;
+      this.action = [];
+      try {
+        await callback.onEnd?.(data);
+      } catch (error) {
+        onError(error instanceof Error ? error.message : String(error));
+        return;
+      }
+      log.info(`task ${this.taskId} end`);
+      this.status = "completed";
+      this.progress = 100;
+      this.emitter.emit("task-end", { taskId: this.taskId });
       this.endTime = Date.now();
     });
     let progressHistory: { size: number; time: number }[] = [];
@@ -1082,9 +1092,9 @@ export class M3U8DownloadTask extends AbstractTask {
       this.status = "completed";
       this.progress = 100;
       this.output = output;
-      callback.onEnd && (await callback.onEnd(output));
       this.emitter.emit("task-end", { taskId: this.taskId });
       this.endTime = Date.now();
+      callback.onEnd && (await callback.onEnd(output));
     });
     command.on("error", (err) => {
       log.error(`task ${this.taskId} error: ${err}`);
@@ -1308,6 +1318,7 @@ export class SyncTask extends AbstractTask {
       // 123网盘不支持重试任务
       this.action = ["kill"];
     }
+    if (instance instanceof Quark) this.action = ["kill", "pause", "restart"];
     // @ts-expect-error
     instance.on("progress", (progress: any) => {
       // console.log("sync progress", progress);
@@ -1318,6 +1329,7 @@ export class SyncTask extends AbstractTask {
   }
   exec() {
     if (!this.instance) return;
+    if (["running", "paused", "completed", "canceled"].includes(this.status)) return;
     const instance = this.instance;
     this.callback.onStart && this.callback.onStart();
     this.status = "running";
@@ -1330,12 +1342,14 @@ export class SyncTask extends AbstractTask {
         policy: this?.options?.policy,
       })
       .then(() => {
+        if (this.status === "canceled") return;
         this.status = "completed";
         this.callback.onEnd && this.callback.onEnd(this.output as string);
         this.progress = 100;
         this.emitter.emit("task-end", { taskId: this.taskId });
       })
       .catch((err) => {
+        if (this.status === "canceled") return;
         console.log("upload error", err);
         this.status = "error";
         this.callback.onError && this.callback.onError(err);
@@ -1344,7 +1358,7 @@ export class SyncTask extends AbstractTask {
       })
       .finally(() => {
         this.endTime = Date.now();
-        if (this.status === "completed") {
+        if (this.status === "completed" || this.status === "canceled") {
           this.releaseInstance();
         }
       });
@@ -1355,17 +1369,29 @@ export class SyncTask extends AbstractTask {
     this.exec();
   }
   pause() {
-    return false;
+    if (this.status !== "running" || !(this.instance instanceof Quark)) return false;
+    if (!this.instance.pauseUpload()) return false;
+    this.status = "paused";
+    this.custsomProgressMsg = "已暂停";
+    this.emitter.emit("task-pause", { taskId: this.taskId });
+    return true;
   }
   resume() {
-    return false;
+    if (this.status !== "paused" || !(this.instance instanceof Quark)) return false;
+    if (!this.instance.resumeUpload()) return false;
+    this.status = "running";
+    this.emitter.emit("task-resume", { taskId: this.taskId });
+    return true;
   }
   kill() {
     if (this.status === "completed" || this.status === "error" || this.status === "canceled")
       return;
-    log.warn(`danmu task ${this.taskId} killed`);
+    log.warn(`sync task ${this.taskId} killed`);
+    const wasPending = this.status === "pending";
     this.status = "canceled";
     this.instance?.cancelUpload();
+    if (wasPending) this.releaseInstance();
+    this.emitter.emit("task-cancel", { taskId: this.taskId, autoStart: true });
     return true;
   }
 
