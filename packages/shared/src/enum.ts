@@ -11,6 +11,7 @@ export enum TaskType {
   huyaDownload = "huyaDownload",
   kuaishouDownload = "kuaishouDownload",
   douyinLiveDownload = "douyinLiveDownload",
+  xhsDownload = "xhsDownload",
   subtitleTranslate = "subtitleTranslate",
   sync = "sync",
   flvRepair = "flvRepair",
@@ -155,6 +156,7 @@ export const APP_DEFAULT_CONFIG: AppConfig = {
       override: false,
       onlyAudio: false,
       onlyDanmu: false,
+      segment: 0,
     },
     translate: {
       presetId: undefined,

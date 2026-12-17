@@ -1,6 +1,13 @@
 import videoSub from "@biliLive-tools/shared/video/videoSub.js";
 
-type Platform = "douyu" | "bilibili" | "huya" | "bilibiliLive" | "kuaishou" | "douyinLive";
+type Platform =
+  | "douyu"
+  | "bilibili"
+  | "huya"
+  | "bilibiliLive"
+  | "kuaishou"
+  | "douyinLive"
+  | "xhsLive";
 
 export type VideoAPI = {
   parseVideo: {
@@ -33,6 +40,8 @@ export type VideoAPI = {
       onlyAudio?: boolean;
       subtitleLang?: string;
       onlyDanmu?: boolean;
+      /** 分段时长（分钟），0 或未传表示不分段 */
+      segment?: number;
     };
   };
   SubList: {

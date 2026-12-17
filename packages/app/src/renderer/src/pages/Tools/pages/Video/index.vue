@@ -2,7 +2,7 @@
   <div class="container">
     <n-spin :show="loading">
       <h2>
-        支持B站视频、B站剪辑回放、斗鱼录播、虎牙录播、抖音录播、快手录播下载；斗鱼、虎牙录播订阅
+        支持B站视频、B站剪辑回放、斗鱼录播、虎牙录播、抖音录播、快手录播、小红书回放下载；斗鱼、虎牙录播订阅
         <n-icon
           :size="24"
           style="vertical-align: middle; cursor: pointer"
@@ -94,6 +94,12 @@
                   <td>抖音录播</td>
                   <td>https://www.douyin.com/vsdetail/7553114817708594226</td>
                 </tr>
+                <tr>
+                  <td>小红书回放</td>
+                  <td>
+                    https://xhslive-video.xhscdn.com/stream/47/281/176/570587802068629678/1797444344026_example.m3u8
+                  </td>
+                </tr>
               </tbody>
             </n-table>
 
@@ -143,6 +149,7 @@ const downloadOptions = ref({
   hasDanmuOptions: false,
   hasAudioOnlyOptions: false,
   hasDanmuOnlyOptions: false,
+  hasSegmentOptions: false,
 });
 
 const selectCids = ref<(number | string)[]>([]);
@@ -169,24 +176,35 @@ const parse = async () => {
       hasDanmuOptions: true,
       hasAudioOnlyOptions: true,
       hasDanmuOnlyOptions: false,
+      hasSegmentOptions: false,
     };
   } else if (videoInfo.platform === "douyu") {
     downloadOptions.value = {
       hasDanmuOptions: true,
       hasAudioOnlyOptions: false,
       hasDanmuOnlyOptions: true,
+      hasSegmentOptions: false,
     };
   } else if (videoInfo.platform === "huya") {
     downloadOptions.value = {
       hasDanmuOptions: false,
       hasAudioOnlyOptions: false,
       hasDanmuOnlyOptions: false,
+      hasSegmentOptions: false,
+    };
+  } else if (videoInfo.platform === "xhsLive") {
+    downloadOptions.value = {
+      hasDanmuOptions: false,
+      hasAudioOnlyOptions: false,
+      hasDanmuOnlyOptions: false,
+      hasSegmentOptions: true,
     };
   } else {
     downloadOptions.value = {
       hasDanmuOptions: false,
       hasAudioOnlyOptions: false,
       hasDanmuOnlyOptions: false,
+      hasSegmentOptions: false,
     };
   }
 };
@@ -242,6 +260,7 @@ const confirm = async (options: {
   onlyAudio: boolean;
   onlyDanmu: boolean;
   subtitleLang?: string;
+  segment?: number;
 }) => {
   const parts = data.value.parts.filter((item) => options.ids.includes(item.partId));
   const names = parts.map((item) => item.name);
@@ -275,11 +294,12 @@ const confirm = async (options: {
       });
     }
 
+    const ext = data.value.platform === "xhsLive" ? ".mp4" : ".ts";
     await taskApi.downloadVideo({
       id: part.partId,
       platform: data.value.platform,
       savePath: options.savePath,
-      filename: `${sanitizeFileName(part.name)}.ts`,
+      filename: `${sanitizeFileName(part.name)}${ext}`,
       resolution: options.resoltion,
       extra: part.extra,
       danmu: options.danmu,
@@ -290,6 +310,7 @@ const confirm = async (options: {
       override: options.override,
       onlyAudio: options.onlyAudio,
       onlyDanmu: options.onlyDanmu,
+      segment: downloadOptions.value.hasSegmentOptions ? options.segment : undefined,
     });
 
     if (options.onlyDanmu && downloadOptions.value.hasDanmuOnlyOptions) {
@@ -359,6 +380,7 @@ const showHelpModal = ref(false);
 
     td {
       border-bottom: 1px solid #e5e7eb;
+      word-break: break-all;
     }
 
     tr:hover {

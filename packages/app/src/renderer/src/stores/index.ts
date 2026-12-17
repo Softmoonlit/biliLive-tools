@@ -335,6 +335,7 @@ export const useAppConfig = defineStore("appConfig", () => {
         override: false,
         onlyAudio: false,
         onlyDanmu: false,
+        segment: 0,
       },
       translate: {
         presetId: undefined,

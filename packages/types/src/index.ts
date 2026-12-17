@@ -271,6 +271,8 @@ export type ToolConfig = {
     onlyAudio: boolean;
     /** 只下载弹幕 */
     onlyDanmu: boolean;
+    /** 下载分段时长（分钟），0 表示不分段 */
+    segment: number;
   };
   /** 切片 */
   videoCut: {

@@ -5,6 +5,7 @@ import douyu from "@biliLive-tools/shared/video/douyu.js";
 import huya from "@biliLive-tools/shared/video/huya.js";
 import kuaishou from "@biliLive-tools/shared/video/kuaishou.js";
 import douyin from "@biliLive-tools/shared/video/douyin.js";
+import xhs from "@biliLive-tools/shared/video/xhs.js";
 import biliApi from "@biliLive-tools/shared/task/bili.js";
 import log from "@biliLive-tools/shared/utils/log.js";
 import videoSub from "@biliLive-tools/shared/video/videoSub.js";
@@ -305,6 +306,25 @@ async function parseVideo({
         },
       ],
     };
+  } else if (xhs.isXhsReplayM3u8Url(url)) {
+    const data = await xhs.parseVideo(url);
+    return {
+      videoId: data.videoId,
+      platform: "xhsLive",
+      title: data.title,
+      resolutions: [],
+      parts: [
+        {
+          partId: data.videoId,
+          name: data.title,
+          isEditing: false,
+          extra: {
+            url: data.url,
+            duration: data.duration,
+          },
+        },
+      ],
+    };
   } else {
     throw new Error("暂不支持该链接");
   }
@@ -419,6 +439,23 @@ async function downloadVideo(options: VideoAPI["downloadVideo"]["Args"]) {
         override: options.override,
       });
     }
+  } else if (options.platform === "xhsLive") {
+    if (!options?.extra?.url) {
+      throw new Error("url is required for xhsLive download");
+    }
+    if (
+      options.segment !== undefined &&
+      (typeof options.segment !== "number" ||
+        !Number.isFinite(options.segment) ||
+        options.segment < 0)
+    ) {
+      throw new Error("分段时长必须为大于等于 0 的有限数值");
+    }
+    await xhs.download(filepath, options.extra.url, {
+      override: options.override,
+      duration: typeof options?.extra?.duration === "number" ? options.extra.duration : undefined,
+      segment: options.segment,
+    });
   } else {
     throw new Error("暂不支持该平台");
   }

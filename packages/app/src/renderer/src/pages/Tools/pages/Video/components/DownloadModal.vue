@@ -120,6 +120,22 @@
               <span class="option-label">只下载弹幕</span>
               <n-switch v-model:value="options.onlyDanmu" />
             </div>
+            <div v-if="cOptions.hasSegmentOptions" class="option-row">
+              <span class="option-label">分段时长</span>
+              <div class="segment-input-wrap">
+                <n-input-number
+                  v-model:value="segmentMinutes"
+                  :min="0"
+                  :step="10"
+                  :precision="0"
+                  placeholder="0 表示不分段"
+                  class="segment-input"
+                >
+                  <template #suffix>分钟</template>
+                </n-input-number>
+                <n-text depth="3" class="option-hint">0 表示不分段</n-text>
+              </div>
+            </div>
           </div>
         </section>
 
@@ -173,6 +189,7 @@ interface Props {
     hasDanmuOptions: boolean;
     hasAudioOnlyOptions: boolean;
     hasDanmuOnlyOptions: boolean;
+    hasSegmentOptions?: boolean;
   };
 }
 
@@ -206,6 +223,7 @@ const emits = defineEmits<{
       onlyAudio: boolean;
       onlyDanmu: boolean;
       subtitleLang?: string;
+      segment?: number;
     },
   ): void;
 }>();
@@ -242,6 +260,17 @@ watch(subtitleOptions, (items) => {
   if (!items.some((item) => item.value === subtitleLang.value)) subtitleLang.value = null;
 });
 
+const segmentMinutes = computed<number>({
+  get: () => {
+    const val = options.segment;
+    return typeof val === "number" && Number.isFinite(val) && val >= 0 ? Math.floor(val) : 0;
+  },
+  set: (value) => {
+    options.segment =
+      typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.floor(value) : 0;
+  },
+});
+
 const notice = useNotification();
 const download = () => {
   // 如果开启了只下载弹幕，但没有选择弹幕格式，则提示错误
@@ -261,6 +290,7 @@ const download = () => {
     resoltion: options.douyuResolution,
     override: options.override,
     onlyDanmu: options.onlyDanmu,
+    segment: props.cOptions.hasSegmentOptions ? segmentMinutes.value : undefined,
   });
 };
 
@@ -413,6 +443,22 @@ const handleCheckedChange = (value: boolean) => {
 .subtitle-select {
   width: 280px;
   max-width: 100%;
+}
+
+.segment-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.segment-input {
+  width: 180px;
+  max-width: 100%;
+}
+
+.option-hint {
+  font-size: 12px;
 }
 
 .path {
