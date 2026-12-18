@@ -25,6 +25,8 @@ class MesioCommand extends EventEmitter {
   private _output: string = "";
   private _inputOptions: string[] = [];
   private process: ChildProcess | null = null;
+  private exitPromise: Promise<void> | null = null;
+  private hasExited = false;
 
   constructor() {
     super();
@@ -78,6 +80,17 @@ class MesioCommand extends EventEmitter {
       stdio: ["pipe", "pipe", "pipe"],
       windowsHide: true,
     });
+    const process = this.process;
+    this.hasExited = false;
+    this.exitPromise =
+      typeof process.once === "function"
+        ? new Promise<void>((resolve) => {
+            process.once("close", () => {
+              this.hasExited = true;
+              resolve();
+            });
+          })
+        : null;
 
     if (this.process.stdout) {
       this.process.stdout.on("data", (data) => {
@@ -108,11 +121,38 @@ class MesioCommand extends EventEmitter {
     });
   }
 
-  kill(): void {
-    if (this.process) {
-      this.process.stdin?.write("q");
+  async kill(): Promise<void> {
+    const process = this.process;
+    if (!process || this.hasExited || process.exitCode !== null) return;
+
+    // mesio 通过 stdin 的 q 指令优雅结束；关闭 stdin 才能确保指令被消费。
+    process.stdin?.write("q");
+    process.stdin?.end();
+
+    const exitedGracefully = await this.waitForExit(2000);
+    if (exitedGracefully || process.exitCode !== null) return;
+
+    // 兜底：优雅退出超时后结束进程，避免 API 已 idle 但下载器仍持续写文件。
+    process.kill("SIGTERM");
+    const exitedAfterTerminate = await this.waitForExit(1000);
+    if (!exitedAfterTerminate && process.exitCode === null) {
+      process.kill("SIGKILL");
     }
   }
+
+  private async waitForExit(timeoutMs: number): Promise<boolean> {
+    if (!this.process || this.hasExited || this.process.exitCode !== null) return true;
+    if (!this.exitPromise) return false;
+
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = new Promise<false>((resolve) => {
+      timeout = setTimeout(() => resolve(false), timeoutMs);
+    });
+    await Promise.race([this.exitPromise.then(() => true as const), timedOut]);
+    if (timeout) clearTimeout(timeout);
+    return this.hasExited || this.process.exitCode !== null;
+  }
+
   cut(): void {
     if (this.process) {
       this.process.stdin?.write("s\n");
@@ -279,8 +319,7 @@ export class mesioDownloader extends EventEmitter implements IDownloader {
 
   public async stop() {
     try {
-      this.command.kill();
-      await new Promise((resolve) => setTimeout(resolve, 2000));
+      await this.command.kill();
       await this.streamManager.handleVideoCompleted();
     } catch (err) {
       this.emit("DebugLog", { type: "error", text: String(err) });

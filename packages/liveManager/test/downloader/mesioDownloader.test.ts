@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { spawn } from "node:child_process";
 import { mesioDownloader } from "../../src/downloader/mesioDownloader.js";
 import { StreamManager } from "../../src/downloader/streamManager.js";
 import type { MesioRecorderOptions, Segment } from "../../src/downloader/IDownloader.js";
@@ -14,8 +15,11 @@ vi.mock("node:child_process", () => ({
   spawn: vi.fn(() => ({
     stdout: { on: vi.fn() },
     stderr: { on: vi.fn() },
+    stdin: { write: vi.fn(), end: vi.fn() },
     on: vi.fn(),
+    once: vi.fn(),
     kill: vi.fn(),
+    exitCode: null,
   })),
 }));
 
@@ -211,6 +215,22 @@ describe("mesioDownloader", () => {
 
       expect(killSpy).toHaveBeenCalled();
       expect(mockStreamManager.handleVideoCompleted).toHaveBeenCalled();
+    });
+
+    it("should close stdin after sending the graceful stop command", async () => {
+      const downloader = new mesioDownloader(defaultOptions, mockOnEnd, mockOnUpdateLiveInfo);
+      downloader.run();
+
+      const process = (spawn as any).mock.results[0].value;
+      const closeHandler = process.once.mock.calls.find(
+        ([event]: [string]) => event === "close",
+      )[1];
+      const stopPromise = downloader.stop();
+      closeHandler();
+      await stopPromise;
+
+      expect(process.stdin.write).toHaveBeenCalledWith("q");
+      expect(process.stdin.end).toHaveBeenCalled();
     });
 
     it("should emit DebugLog on error", async () => {
