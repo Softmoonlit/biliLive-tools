@@ -164,6 +164,7 @@ const data = ref<VideoAPI["parseVideo"]["Resp"]>({
 
 const parse = async () => {
   const videoInfo = await taskApi.parseVideo(url.value);
+  url.value = "";
   videoInfo.parts = videoInfo.parts.map((item) => {
     item.name = sanitizeFileName(item.name);
     return item;
@@ -226,6 +227,7 @@ const subData = ref<VideoAPI["SubList"]["Resp"][0]>({
 const subscribeVisible = ref(false);
 const subscribe = async () => {
   const res = await videoApi.subParse(url.value);
+  url.value = "";
   subscribeVisible.value = true;
   subData.value = res;
 };
@@ -287,6 +289,7 @@ const confirm = async (options: {
   }
 
   for (const part of parts) {
+    const fileName = sanitizeFileName(part.name);
     if (options.onlyDanmu && downloadOptions.value.hasDanmuOnlyOptions) {
       notice.info({
         title: `已开始下载弹幕：${part.name}`,
@@ -298,8 +301,8 @@ const confirm = async (options: {
     await taskApi.downloadVideo({
       id: part.partId,
       platform: data.value.platform,
-      savePath: options.savePath,
-      filename: `${sanitizeFileName(part.name)}${ext}`,
+      savePath: window.path.join(options.savePath, fileName),
+      filename: `${fileName}${ext}`,
       resolution: options.resoltion,
       extra: part.extra,
       danmu: options.danmu,

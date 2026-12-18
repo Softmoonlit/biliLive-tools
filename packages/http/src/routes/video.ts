@@ -1,5 +1,7 @@
 import path from "node:path";
 
+import fs from "fs-extra";
+
 import Router from "@koa/router";
 import douyu from "@biliLive-tools/shared/video/douyu.js";
 import huya from "@biliLive-tools/shared/video/huya.js";
@@ -331,6 +333,9 @@ async function parseVideo({
 }
 
 async function downloadVideo(options: VideoAPI["downloadVideo"]["Args"]) {
+  if (options.savePath) {
+    await fs.ensureDir(options.savePath);
+  }
   let filepath = path.join(options.savePath, options.filename);
 
   if (options.platform === "douyu") {
