@@ -1,5 +1,6 @@
 import path, { join, parse } from "node:path";
 import { spawn } from "node:child_process";
+import { stat } from "node:fs/promises";
 
 import fs from "fs-extra";
 import ffmpeg from "@renmu/fluent-ffmpeg";
@@ -1254,10 +1255,42 @@ export const checkMergeVideos = async (
   };
 };
 
+export const buildConcatFileList = (inputFiles: string[]) => {
+  // concat 列表中，单引号需要先结束引用，在引号外转义后再恢复引用。
+  return inputFiles.map((file) => `file '${file.replaceAll("'", "'\\''")}'`).join("\n");
+};
+
+export class VideoMergeOutputConflictError extends Error {
+  constructor() {
+    super("合并输出不能与输入视频指向同一文件，请选择其他输出文件");
+  }
+}
+
+async function checkMergeOutput(inputFiles: string[], outputFile: string) {
+  // FFmpeg 也接受带 file: 前缀的本地路径。
+  const outputPath = outputFile.replace(/^file:/, "");
+  const inputPaths = inputFiles.map((file) => file.replace(/^file:/, ""));
+  if (inputPaths.some((input) => path.relative(input, outputPath) === "")) {
+    throw new VideoMergeOutputConflictError();
+  }
+
+  // stat 会跟随符号链接，通过设备号和文件编号也能识别不同路径的硬链接。
+  const output = await stat(outputPath, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== "ENOENT") throw error;
+  });
+  if (!output) return;
+
+  for (const file of inputPaths) {
+    const input = await stat(file, { bigint: true });
+    if (input.dev === output.dev && input.ino === output.ino) {
+      throw new VideoMergeOutputConflictError();
+    }
+  }
+}
+
 /**
  * 合并视频
  * @param inputFiles 输入文件
- * @param output 输出文件
  * @param options 选项
  */
 export const mergeVideos = async (
@@ -1284,11 +1317,11 @@ export const mergeVideos = async (
   if (!outputFile) {
     throw new Error("output is required or saveOriginPath should be true");
   }
+  await checkMergeOutput(inputFiles, outputFile);
   await setFfmpegPath();
 
   const fileTxtPath = join(getTempPath(), `${uuid()}.txt`);
-  const fileTxtContent = inputFiles.map((videoFile) => `file '${videoFile}'`).join("\n");
-  await fs.writeFile(fileTxtPath, fileTxtContent);
+  await fs.writeFile(fileTxtPath, buildConcatFileList(inputFiles));
 
   const command = ffmpeg(fileTxtPath).inputOptions("-f concat").inputOptions("-safe 0");
   if (options.keepFirstVideoMeta) {
